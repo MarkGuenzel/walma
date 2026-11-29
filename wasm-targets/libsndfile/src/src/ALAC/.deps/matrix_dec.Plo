@@ -1,0 +1,43 @@
+src/ALAC/matrix_dec.lo: src/ALAC/matrix_dec.c src/ALAC/matrixlib.h \
+  /opt/wasi-sdk/lib/clang/18/include/stdint.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/stdint.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/bits/alltypes.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__struct_timeval.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__typedef_time_t.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__typedef_suseconds_t.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__struct_timespec.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__struct_iovec.h \
+  /opt/wasi-sdk/lib/clang/18/include/stddef.h \
+  /opt/wasi-sdk/lib/clang/18/include/__stddef_size_t.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/bits/stdint.h \
+  src/ALAC/ALACAudioTypes.h src/sfendian.h src/sfconfig.h src/config.h \
+  /opt/wasi-sdk/lib/clang/18/include/inttypes.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/inttypes.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__header_inttypes.h \
+  /opt/wasi-sdk/lib/clang/18/include/__stddef_wchar_t.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/byteswap.h \
+  /opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/features.h \
+  src/ALAC/shift.h
+src/ALAC/matrixlib.h:
+/opt/wasi-sdk/lib/clang/18/include/stdint.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/stdint.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/bits/alltypes.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__struct_timeval.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__typedef_time_t.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__typedef_suseconds_t.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__struct_timespec.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__struct_iovec.h:
+/opt/wasi-sdk/lib/clang/18/include/stddef.h:
+/opt/wasi-sdk/lib/clang/18/include/__stddef_size_t.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/bits/stdint.h:
+src/ALAC/ALACAudioTypes.h:
+src/sfendian.h:
+src/sfconfig.h:
+src/config.h:
+/opt/wasi-sdk/lib/clang/18/include/inttypes.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/inttypes.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/__header_inttypes.h:
+/opt/wasi-sdk/lib/clang/18/include/__stddef_wchar_t.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/byteswap.h:
+/opt/wasi-sdk/share/wasi-sysroot/include/wasm32-wasi/features.h:
+src/ALAC/shift.h:
