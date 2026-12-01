@@ -31,3 +31,5 @@
 /libtomcrypt/src/ltcrypt
 
 /openjpeg/inputs/*.jp2
+# Output of build.py
+/out

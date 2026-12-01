@@ -1,3 +1,4 @@
+#!/bin/bash
 # Set up toolchain paths
 export CC="/opt/wasi-sdk/bin/clang --sysroot=/opt/wasi-sdk/share/wasi-sysroot"
 export AR="/opt/wasi-sdk/bin/ar"

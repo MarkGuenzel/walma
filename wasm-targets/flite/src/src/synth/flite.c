@@ -397,12 +397,6 @@ float flite_process_output(cst_utterance *u, const char *outtype,
     if (!u) return 0.0;
     w = utt_wave(u);
     printf("wave1:%x\n", w->sample_rate);
-    for(int i=0; i<100; i++){
-        if(i%16==0){
-            puts("");
-        }
-        printf("%x ", ((int *)w)[i]);
-    }
 
     dur = (float)w->num_samples/(float)w->sample_rate;
 	     

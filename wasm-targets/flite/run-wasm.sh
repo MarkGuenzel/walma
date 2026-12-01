@@ -1,3 +1,4 @@
+#!/bin/bash
 execution_mode=$1
 
 if [ -z "$execution_mode" ]; then

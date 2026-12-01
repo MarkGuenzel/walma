@@ -73,10 +73,6 @@ cst_file cst_fopen(const char *path, int mode)
 
 long cst_fwrite(cst_file fh, const void *buf, long size, long count)
 {
-    printf("In cst_fwrite\n");
-    printf("buf:%x\n", *(int *)buf);
-    printf("size:%d\n", size);
-    printf("count:%d\n", count);
     return fwrite(buf, size, count, fh);
 }
 

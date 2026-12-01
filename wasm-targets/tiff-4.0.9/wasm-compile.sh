@@ -1,4 +1,9 @@
-# Compile zlib
+#!/bin/bash
+# Compiler flags (build.py sets these per variant; the defaults build with ASan)
+WASM_CFLAGS="${WASM_CFLAGS--g -sPURE_WASI -sSTANDALONE_WASM -sALLOW_MEMORY_GROWTH -fsanitize=address}"
+WASM_LDFLAGS="${WASM_LDFLAGS--fsanitize=address}"
+
+# Compile zlib (1995 K&R C, which current clang only accepts with -std=gnu89)
 pushd ./src/zlib-1.0
 export CC=`realpath $(which emcc)`
 export LD=`realpath $(which emcc)`
@@ -6,14 +11,14 @@ AR=`realpath $(which emar)`
 export AR="$AR rc"
 export NM=`realpath $(which emnm)`
 export RANLIB=`realpath $(which emranlib)`
-./configure
-make
+CFLAGS="-O -std=gnu89 $WASM_CFLAGS" ./configure
+make libz.a
 popd
 
 # Compile libtiff with pal2rgb
 pushd ./src
-CC="emcc -g -sPURE_WASI -sSTANDALONE_WASM -sALLOW_MEMORY_GROWTH -fsanitize=address"
-LD="-fsanitize=address"
+CC="emcc $WASM_CFLAGS"
+LD="$WASM_LDFLAGS"
 $CC -D_WASI_EMULATED_MMAN $LD \
   tools/pal2rgb.c \
   libtiff/tif_dirinfo.c libtiff/tif_fax3sm.c libtiff/tif_lzma.c libtiff/tif_predict.c \

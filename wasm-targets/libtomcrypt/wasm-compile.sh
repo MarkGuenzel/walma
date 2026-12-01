@@ -1,3 +1,4 @@
+#!/bin/bash
 cd ./src
 
 WASI_PATH=/opt/wasi-sdk/bin && \

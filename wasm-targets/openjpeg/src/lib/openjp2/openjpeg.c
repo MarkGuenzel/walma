@@ -128,6 +128,15 @@ static OPJ_BOOL opj_seek_from_file (OPJ_OFF_T p_nb_bytes, FILE * p_user_data)
 	return OPJ_TRUE;
 }
 
+/* Wrapper with the exact opj_stream_free_user_data_fn signature. Casting
+ * fclose (which returns int) to that type and calling it through the pointer
+ * is undefined behaviour, and traps in WebAssembly (indirect call type mismatch). */
+static void opj_close_from_file(void* p_user_data)
+{
+	FILE* p_file = (FILE*)p_user_data;
+	fclose(p_file);
+}
+
 /* ---------------------------------------------------------------------- */
 #ifdef _WIN32
 #ifndef OPJ_STATIC
@@ -949,7 +958,7 @@ opj_stream_t* OPJ_CALLCONV opj_stream_create_file_stream (
         return NULL;
     }
 
-    opj_stream_set_user_data(l_stream, p_file, (opj_stream_free_user_data_fn) fclose);
+    opj_stream_set_user_data(l_stream, p_file, opj_close_from_file);
     opj_stream_set_user_data_length(l_stream, opj_get_data_length_from_file(p_file));
     opj_stream_set_read_function(l_stream, (opj_stream_read_fn) opj_read_from_file);
     opj_stream_set_write_function(l_stream, (opj_stream_write_fn) opj_write_from_file);

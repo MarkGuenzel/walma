@@ -43,12 +43,6 @@
 
 cst_wave *utt_wave(cst_utterance *u)
 {
-    for(int i=0; i<100; i++){
-        if(i%16==0){
-            puts("");
-        }
-        printf("%x ", ((int *)u)[i]);
-    }
     if (u)
 	return val_wave(feat_val(u->features,"wave"));
     else
