@@ -1,0 +1,15 @@
+{
+    "name": "Wasm Fuzzer",
+    "build": {
+        "dockerfile": "Dockerfile",
+        "context": "."
+    },
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "rust-lang.rust-analyzer",
+                "mechatroner.rainbow-csv"
+            ]
+        }
+    }
+}
