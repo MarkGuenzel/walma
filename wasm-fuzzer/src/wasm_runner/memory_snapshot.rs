@@ -5,9 +5,7 @@ use png::{Encoder, ColorType};
 use rayon::prelude::*;
 use sha2::{Sha256, Digest};
 
-use crate::wasm_runner::socket_client;
-
-const IMAGE_WIDTH: usize = 256;
+pub const IMAGE_WIDTH: usize = 256;
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub enum MemoryState {
@@ -69,29 +67,6 @@ pub fn compare_memory_snapshots(file1: &str, file2: &str) -> bool {
     let decoded2: Vec<u8> = thread2.join().unwrap();
 
     return  decoded1 == decoded2;
-}
-
-pub fn analyze_memory(input: &[u8]) -> MemoryState {
-    let mut filtered_input: Vec<u8> = input
-        .par_iter()
-        .cloned()
-        .filter(|&x| x != 0)
-        .collect();
-    filtered_input.append(&mut vec![0; IMAGE_WIDTH - (filtered_input.len() % IMAGE_WIDTH)]); // Fill the last row with 0
-
-    let clien_socket = socket_client::SocketClient::instance();
-    clien_socket.send(filtered_input.as_slice()).expect("Failed to send memory to validator");
-    let result: String = clien_socket.receive().expect("Failed to receive message from validator");
-
-    match result.as_str() {
-        "bad" => return MemoryState::Bad,
-        "BAD" => return MemoryState::Bad,
-        "good" => return MemoryState::Good,
-        "GOOD "=> return MemoryState::Good,
-        _ => eprintln!("Unable to understand validators response '{}'", result)
-    }
-    
-    return MemoryState::Bad;
 }
 
 pub fn rle_to_png(input_file: &str, output_file: &str) {

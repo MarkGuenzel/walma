@@ -1,17 +1,13 @@
-pub mod socket_client;
 pub mod memory_snapshot;
 pub mod csv_generator;
 pub mod ring_buffer;
-pub mod memory_attester;
-pub mod wasi_model;
 
 use csv_generator::CsvFile;
-use memory_snapshot::{MemoryState, create_memory_snapshot, analyze_memory};
-use memory_attester::Model;
+use memory_snapshot::{MemoryState, create_memory_snapshot};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use ring_buffer::RingBuffer;
-use crate::wasm_runner::wasi_model::WasiModel;
 
+use super::classifier::Classifier;
 use super::fuzzer;
 
 use std::sync::{Arc, Mutex};
@@ -43,28 +39,34 @@ pub struct Wasm {
     engine: Engine,
     mode: Mode,
     file_path: String,
+    // Classifies memory snapshots in Mode::Attestation and Mode::ValidationAttestation
+    classifier: Option<Arc<dyn Classifier>>,
     pub input_type: MemoryState // Used for SNAPSHOT_FREQUENCY
 }
 
+const MISSING_CLASSIFIER: &str = "This mode needs a classifier, create the program with Wasm::with_classifier";
+
 impl Wasm {
     pub fn new(file_path: &str, running_mode: Mode) -> Self {
-        // Init ML Model
-        // Model::instance();
-        let input_data: Vec<u8> = vec![0u8; 28 * 28];
-        WasiModel::instance().predict(&input_data).unwrap();
-
         // Create config with fuel consumption
         let mut config = Config::new();
         config.consume_fuel(true);
 
         let engine = Engine::new(&config).unwrap();
-        
+
         return Wasm {
             engine,
             mode: running_mode,
             file_path: String::from(file_path),
+            classifier: None,
             input_type: MemoryState::Good
         };
+    }
+
+    pub fn with_classifier(file_path: &str, running_mode: Mode, classifier: Arc<dyn Classifier>) -> Self {
+        let mut wasm = Wasm::new(file_path, running_mode);
+        wasm.classifier = Some(classifier);
+        wasm
     }
 
     pub fn run(
@@ -146,15 +148,12 @@ impl Wasm {
                             .get_memory(&mut store, "memory")
                             .ok_or("Failed to find memory export")?;
 
-                        // let memory_state = analyze_memory(memory.data(&store));
-                        let filtered_memory: Vec<u8> = memory.data(&store)
-                            .par_iter()
-                            .cloned()
-                            .filter(|&x| x != 0)
-                            .collect();
+                        let filtered_memory = remove_zero_bytes(memory.data(&store));
 
                         CsvFile::instance().add_memory_size(filtered_memory.len());
-                        let memory_state = WasiModel::instance().predict(filtered_memory.as_slice()).unwrap();
+                        let memory_state = self.classifier.as_ref().expect(MISSING_CLASSIFIER)
+                            .classify(&filtered_memory)
+                            .expect("Failed to classify memory snapshot");
                         match memory_state {
                             MemoryState::Bad => CsvFile::instance().increase_amount_bad_results(),
                             MemoryState::Good => CsvFile::instance().increase_amount_good_results(),
@@ -271,6 +270,7 @@ impl Wasm {
 
         let running_mode = self.mode.clone();
         let ml_result_buffer = ml_result_buffer.clone();
+        let classifier = self.classifier.clone();
 
         linker.func_wrap("env", "create_memory_snapshot", {          
             let memory_snapshot_folder = snapshot_folder.clone();
@@ -303,7 +303,9 @@ impl Wasm {
                 }
 
                 if running_mode == Mode::Attestation {
-                    let memory_state = analyze_memory(memory.data(&caller));
+                    let memory_state = classifier.as_ref().expect(MISSING_CLASSIFIER)
+                        .classify(&remove_zero_bytes(memory.data(&caller)))
+                        .expect("Failed to classify memory snapshot");
                     let mut buffer = ml_result_buffer.lock().unwrap();
                     buffer.push(memory_state);
 
@@ -322,15 +324,12 @@ impl Wasm {
                 if running_mode == Mode::ValidationAttestation {
                     ATTESTATION_COUNTER.fetch_add(1, Ordering::Relaxed);
                     let start_time = Instant::now();
-                    // let memory_state = analyze_memory(memory.data(&caller));
-                    let filtered_memory: Vec<u8> = memory.data(&caller)
-                        .par_iter()
-                        .cloned()
-                        .filter(|&x| x != 0)
-                        .collect();
+                    let filtered_memory = remove_zero_bytes(memory.data(&caller));
 
                     CsvFile::instance().add_memory_size(filtered_memory.len());
-                    let memory_state = WasiModel::instance().predict(filtered_memory.as_slice()).unwrap();
+                    let memory_state = classifier.as_ref().expect(MISSING_CLASSIFIER)
+                        .classify(&filtered_memory)
+                        .expect("Failed to classify memory snapshot");
 
                     let mut buffer = ml_result_buffer.lock().unwrap();
                     buffer.push(memory_state.clone());
@@ -390,4 +389,13 @@ impl Wasm {
 
         return Ok(());
     }
+}
+
+// The classifiers get the program's memory without its zero bytes
+fn remove_zero_bytes(memory: &[u8]) -> Vec<u8> {
+    memory
+        .par_iter()
+        .cloned()
+        .filter(|&x| x != 0)
+        .collect()
 }

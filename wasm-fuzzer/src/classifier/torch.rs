@@ -1,35 +1,41 @@
-#![allow(dead_code)]
-use super::memory_snapshot::MemoryState;
+//! Runs a TorchScript model with libtorch (tch) in the fuzzer process.
 
-use once_cell::sync::Lazy;
-use tch::{CModule, Device, Kind, Tensor};
-use std::error::Error;
+use anyhow::{bail, Context, Result};
+use tch::{CModule, Cuda, Device, Kind, Tensor};
 
+use super::Classifier;
+use crate::wasm_runner::memory_snapshot::MemoryState;
+
+/// TorchScript model (exported with `memory-analyzer/enclave/src/main.py export`)
+const MODEL_PATH: &str = "wasm_files/models/general-resnet.pt";
 const IMAGE_WIDTH: usize = 256;
 
-static MODEL: Lazy<Model> = Lazy::new(|| {
-    Model::new("wasm_files/models/general-resnet.pt").expect("Failed to load TorchScript model")
-});
-
-pub struct Model {
+pub struct TorchClassifier {
     model: CModule,
     device: Device,
 }
 
-impl Model {
-    fn new(model_path: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let device = Device::cuda_if_available();
-        let model = CModule::load_on_device(model_path, device)?;
-        print!("Model loaded on: {:?}\n", device);
+impl TorchClassifier {
+    /// Loads the model on the first CUDA device or on the CPU. Fails if CUDA is requested but not
+    /// available, instead of quietly measuring the CPU.
+    pub fn load(cuda: bool) -> Result<Self> {
+        let device = if cuda {
+            if !Cuda::is_available() {
+                bail!("local-cuda needs CUDA, but libtorch can't find a CUDA device");
+            }
+            Device::Cuda(0)
+        } else {
+            Device::Cpu
+        };
+
+        let model = CModule::load_on_device(MODEL_PATH, device)
+            .with_context(|| format!("failed to load TorchScript model {MODEL_PATH}"))?;
+        println!("Model loaded on: {:?}", device);
 
         Ok(Self { model, device })
     }
 
-    pub fn instance() -> &'static Model {
-        &MODEL
-    }
-
-    fn preprocess_resnet(&self, byte_array: &[u8]) -> Result<Tensor, Box<dyn Error>> {
+    fn preprocess_resnet(&self, byte_array: &[u8]) -> Tensor {
         // Pad byte array
         let mut byte_vector: Vec<u8> = byte_array.to_vec();
         let padding_remainder = byte_vector.len() % IMAGE_WIDTH;
@@ -48,10 +54,12 @@ impl Model {
         let tensor = tensor / 255.0;
 
         // Adjust dimensions to [1, 1, height, width]
-        Ok(tensor.unsqueeze(0).unsqueeze(0).to_device(self.device))
+        tensor.unsqueeze(0).unsqueeze(0).to_device(self.device)
     }
 
-    fn preprocess_vgg(&self, byte_array: &[u8]) -> Result<Tensor, Box<dyn Error>> {
+    // Used with the VGG model, see classify()
+    #[allow(dead_code)]
+    fn preprocess_vgg(&self, byte_array: &[u8]) -> Tensor {
         // Pad byte array
         let mut byte_vector: Vec<u8> = byte_array.to_vec();
         let padding_remainder = byte_vector.len() % IMAGE_WIDTH;
@@ -78,7 +86,7 @@ impl Model {
 
         // Resize to 224x224 using upsample_bilinear2d
         let tensor = tensor.upsample_bilinear2d(
-            &[224, 224], 
+            &[224, 224],
             false,  // align_corners
             None,   // scales_h
             None    // scales_w
@@ -91,24 +99,24 @@ impl Model {
         let std = Tensor::from_slice(&[0.229_f32, 0.224_f32, 0.225_f32])
             .view([1, 3, 1, 1])
             .to_device(self.device);
-        
-        let tensor = (tensor.to_device(self.device) - mean) / std;
 
-        Ok(tensor)
+        (tensor.to_device(self.device) - mean) / std
     }
+}
 
-    pub fn predict(&self, byte_array: &[u8]) -> Result<MemoryState, Box<dyn Error>> {
-        let input = self.preprocess_resnet(byte_array)?;
+impl Classifier for TorchClassifier {
+    fn classify(&self, memory: &[u8]) -> Result<MemoryState> {
+        let input = self.preprocess_resnet(memory);
         let output = self.model.forward_ts(&[input])?;
 
         // Resnet
         let prob = output.sigmoid();
-        let value = f64::from(prob.double_value(&[0])); 
+        let value = prob.double_value(&[0]);
 
         Ok(
             if value >= 0.5 {
                 MemoryState::Good
-            } 
+            }
             else {
                 MemoryState::Bad
             }
@@ -116,7 +124,7 @@ impl Model {
 
         // VGG
         // let predicted_class = output.argmax(1, false).int64_value(&[0]);
-    
+
         // Ok(if predicted_class == 1 {
         //     MemoryState::Good
         // } else {

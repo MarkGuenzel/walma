@@ -5,7 +5,12 @@ Overview of project...
 ## Requirements
 
 - [Rust](https://rust-lang.org/learn/get-started/)
-- [libtorch 2.9.0](https://pytorch.org/get-started/locally/)
+
+That's all that fuzzing, instrumenting and generating snapshots need. The [attestation modes](#attestation-modes) need more:
+
+- `wasi-nn`: the [OpenVINO Base Package](https://docs.openvino.ai/2025/get-started/install-openvino.html?PACKAGE=OPENVINO_BASE&VERSION=v_2025_4_0&OP_SYSTEM=LINUX&DISTRIBUTION=APT) at runtime. OpenVINO is only loaded when this mode is used, so the `wasi-nn` feature (on by default) builds without it.
+- `remote`, `enclave`: a running memory-analyzer (see `memory-analyzer/ReadMe.md`).
+- `local-cpu`, `local-cuda`: [libtorch 2.9.0](https://pytorch.org/get-started/locally/) at build time, and building with `--features tch` (e.g. `cargo run -r --features tch validate ...`).
   - In .bashrc add:
 
     ```text
@@ -22,7 +27,7 @@ Overview of project...
     export LD_LIBRARY_PATH=${LIBTORCH}/lib:$LD_LIBRARY_PATH
     ```
 
-- [OpenVINO Base Package](https://docs.openvino.ai/2025/get-started/install-openvino.html?PACKAGE=OPENVINO_BASE&VERSION=v_2025_4_0&OP_SYSTEM=LINUX&DISTRIBUTION=APT)
+    On ARM64 Linux (e.g. Docker on Apple Silicon), also add `.../site-packages/torch.libs` to `LD_LIBRARY_PATH`, otherwise linking fails with undefined `_gfortran_...` references.
 
 ## Recommended File Structure
 
@@ -250,13 +255,13 @@ This command processes all snapshot files located in `fuzzer-output/snapshots` a
 To validate the machine learning attestation model, run:
 
 ```console
-cargo run validate (-file | -direct) <wasm_binary_name>
+cargo run validate (-file | -direct) <wasm_binary_name> --attest <mode>
 ```
 
 Example:
 
 ```console
-cargo run validate -file abc2mtex
+cargo run validate -file abc2mtex --attest wasi-nn
 ```
 
 This command runs the **attestation-instrumented** version of the WebAssembly binary twice on all inputs located in the `wasm_files/validation` folder:
@@ -264,7 +269,27 @@ This command runs the **attestation-instrumented** version of the WebAssembly bi
 - The **first run** executes without the ML-based validator to collect baseline execution metrics.
 - The **second run** enables the ML-based validator, which analyzes the generated memory snapshots for attestation.
 
-A CSV file containing the validation results will be generated in the `fuzzer-output` directory. You can analyze this file using the provided Jupyter notebook located at `memory-analyzer/src/notebooks/csv_visualizer.ipynb`
+A CSV file containing the validation results will be generated at `fuzzer-output/<mode>/local-<wasm_binary_name>.csv`. You can analyze this file using the provided Jupyter notebook located at `memory-analyzer/notebooks/csv_visualizer.ipynb`
+
+## Attestation Modes
+
+`attest`, `validate` and `compare-overhead` need an attestation mode, which decides where the model that classifies the memory snapshots runs:
+
+| Mode | Model runs | Needs |
+| --- | --- | --- |
+| `local-cpu` | in the fuzzer, libtorch on the CPU | `--features tch` |
+| `local-cuda` | in the fuzzer, libtorch on a CUDA GPU (fails if CUDA isn't available) | `--features tch` |
+| `wasi-nn` | in the fuzzer, OpenVINO through wasi-nn (`wasm_files/models/resnet.wasm`) | OpenVINO at runtime |
+| `remote` | in memory-analyzer, natively (e.g. on a GPU server) | memory-analyzer |
+| `enclave` | in memory-analyzer, inside Gramine | memory-analyzer |
+
+`remote` and `enclave` use the same client and only differ in the name of the results folder. Use `--server <host:port>` if memory-analyzer doesn't run on `127.0.0.1:8080`.
+
+The model is loaded (or the connection opened) and warmed up with one inference before anything is measured. `compare-overhead` writes its results to `../memory-analyzer/csv-files/binaries/<binary>/<mode>/`. Its program arguments go after the mode:
+
+```console
+cargo run -r compare-overhead -direct 2mm --attest remote --server 10.0.0.5:8080 <program arguments>
+```
 
 ### Configuration Tips
 

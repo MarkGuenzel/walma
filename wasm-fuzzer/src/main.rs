@@ -1,3 +1,4 @@
+mod classifier;
 mod console_messages;
 mod fuzzer;
 mod instrumenter;
@@ -6,11 +7,13 @@ mod wasm_runner;
 use wasm_runner::{memory_snapshot::{self, MemoryState}, Mode, Wasm};
 use wasm_runner::csv_generator::CsvFile;
 use instrumenter::InstrumentMode;
+use classifier::{AttestationMode, Classifier};
 
 use std::env;
 use std::time::Instant;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub static FUZZER_INPUTS_FOLDER: &str = "fuzzer-output/inputs";
 static SNAPSHOTS_FOLDER: &str = "fuzzer-output/snapshots";
@@ -28,6 +31,75 @@ static WASM_ARGS: [&str; 2] = [
     "WASM_FILE",
     "INPUT_FILE"
 ];
+
+// Options of the commands that attest (attest, validate, compare-overhead)
+struct AttestationOptions {
+    mode: Option<AttestationMode>,
+    server: String,
+}
+
+fn exit_with_error(message: &str) -> ! {
+    eprintln!("{}", message);
+    std::process::exit(2);
+}
+
+// Removes `--attest <mode>` and `--server <host:port>` from the arguments. For compare-overhead,
+// the program arguments (from the first argument after the binary name that isn't one of these
+// options) are passed to the WASM program and left alone.
+fn take_attestation_options(args: &mut Vec<String>) -> AttestationOptions {
+    let mut options = AttestationOptions {
+        mode: None,
+        server: String::from(classifier::DEFAULT_SERVER),
+    };
+    let mut positional_args = 0;
+    let mut i = 1;
+
+    while i < args.len() {
+        if args[i] != "--attest" && args[i] != "--server" {
+            if args[1] == "compare-overhead" && positional_args == 3 {
+                break;
+            }
+            positional_args += 1;
+            i += 1;
+            continue;
+        }
+
+        if i + 1 == args.len() {
+            exit_with_error(&format!("{} needs a value", args[i]));
+        }
+        let value = args.remove(i + 1);
+        if args.remove(i) == "--attest" {
+            options.mode = Some(AttestationMode::parse(&value).unwrap_or_else(|e| exit_with_error(&e.to_string())));
+        } else {
+            options.server = value;
+        }
+    }
+
+    options
+}
+
+// Creates (and warms up) the classifier for the mode chosen with --attest
+fn create_classifier(options: &AttestationOptions) -> (AttestationMode, Arc<dyn Classifier>) {
+    let Some(mode) = options.mode else {
+        exit_with_error(&format!(
+            "This command needs an attestation mode: --attest <mode> (one of: {})",
+            AttestationMode::names()
+        ));
+    };
+
+    if mode.uses_server() {
+        println!("Attestation mode: {} (memory-analyzer at {})", mode, options.server);
+    } else {
+        println!("Attestation mode: {}", mode);
+    }
+
+    let classifier = classifier::create(mode, &options.server).unwrap_or_else(|e| {
+        eprintln!("Failed to set up attestation mode {}: {:#}", mode, e);
+        std::process::exit(1);
+    });
+
+    (mode, classifier)
+}
 
 
 
@@ -180,8 +252,8 @@ fn convert_rle_to_png(input_folder: &str) {
     }
 }
 
-fn attest_wasm_file(wasm_file: &str, input_file: &str) {
-    let mut wasm_program = Wasm::new(wasm_file, Mode::Attestation);
+fn attest_wasm_file(wasm_file: &str, input_file: &str, classifier: Arc<dyn Classifier>) {
+    let mut wasm_program = Wasm::with_classifier(wasm_file, Mode::Attestation, classifier);
     let wasm_args = [
         String::from(wasm_file), 
         String::from(input_file),
@@ -194,12 +266,12 @@ fn attest_wasm_file(wasm_file: &str, input_file: &str) {
     wasm_program.run(&wasm_args, "".to_string()).unwrap();
 }
 
-fn validate_ml_model(wasm_file_name: &str, instrument_type: &str, input_folder: &str, read_input_from_file: bool) {
+fn validate_ml_model(wasm_file_name: &str, instrument_type: &str, input_folder: &str, read_input_from_file: bool, classifier: &Arc<dyn Classifier>) {
     for entry in fs::read_dir(input_folder).unwrap() {
         let path = entry.unwrap().path();
 
         if path.is_dir() {
-            validate_ml_model(wasm_file_name, instrument_type, path.to_str().unwrap(), read_input_from_file);
+            validate_ml_model(wasm_file_name, instrument_type, path.to_str().unwrap(), read_input_from_file, classifier);
         }
 
         if path.is_file() {
@@ -260,7 +332,7 @@ fn validate_ml_model(wasm_file_name: &str, instrument_type: &str, input_folder: 
             }
 
             // Run WASM file with attestation
-            let mut attestation_wasm_program = Wasm::new(&attestation_wasm_file, Mode::ValidationAttestation);
+            let mut attestation_wasm_program = Wasm::with_classifier(&attestation_wasm_file, Mode::ValidationAttestation, classifier.clone());
             attestation_wasm_program.input_type = match last_folder.to_str().unwrap() {
                 "good" => MemoryState::Good,
                 "bad" => MemoryState::Bad,
@@ -314,7 +386,7 @@ fn instrument_binaries(binary_name: &String) {
 }
 
 // cargo run -r compare-overhead -direct 2mm .
-fn compare_overhead(binary_name: &String, instrument_type: &str, args: &[String], read_input_from_file: bool) {
+fn compare_overhead(binary_name: &String, instrument_type: &str, args: &[String], read_input_from_file: bool, classifier: &Arc<dyn Classifier>) {
     // Setup CSV File
     CsvFile::instance().clear();
     CsvFile::instance().set_input_file_name(args.join(", "));
@@ -353,7 +425,7 @@ fn compare_overhead(binary_name: &String, instrument_type: &str, args: &[String]
     }
 
     /*-------------------------------  Run WASM file with attestation -------------------------------*/
-    let mut attestation_wasm_program = Wasm::new(&attestation_wasm_file, Mode::ValidationAttestation);
+    let mut attestation_wasm_program = Wasm::with_classifier(&attestation_wasm_file, Mode::ValidationAttestation, classifier.clone());
     attestation_wasm_program.input_type = MemoryState::Good;
     let attestation_wasm_time = Instant::now();
 
@@ -370,7 +442,13 @@ fn compare_overhead(binary_name: &String, instrument_type: &str, args: &[String]
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    let attestation_options = take_attestation_options(&mut args);
+
+    if args.len() < 2 {
+        print!("{}", console_messages::PROGRAM_MODES);
+        return;
+    }
 
     let mut read_input_from_file = true;
     if args.len() >= 3 {
@@ -410,21 +488,29 @@ fn main() {
 
         "instrument-memory-instr" => instrument_wasm_file(&args[2], &args[3], InstrumentMode::MemoryInstruction),
 
-        "attest" => attest_wasm_file(&args[2].as_str(), &args[3].as_str()),
+        "attest" => {
+            let (_, classifier) = create_classifier(&attestation_options);
+            attest_wasm_file(&args[2].as_str(), &args[3].as_str(), classifier);
+        },
 
         "compare-overhead" => {
-            let mut csv_file_name = format!("../memory-analyzer/csv-files/binaries/{}/cpu/resnet-local-{}.csv", &args[3], wasm_runner::SNAPSHOTS_FREQUENCY_GOOD);
+            let (mode, classifier) = create_classifier(&attestation_options);
+            // One results folder per attestation mode
+            let results_folder = format!("../memory-analyzer/csv-files/binaries/{}/{}", &args[3], mode);
+
+            let mut csv_file_name = format!("{}/resnet-local-{}.csv", results_folder, wasm_runner::SNAPSHOTS_FREQUENCY_GOOD);
             CsvFile::instance().set_csv_file_name(csv_file_name);
             CsvFile::instance().create_csv_file();
 
             compare_overhead(
                 &args[3],
                 INSTRUMENT_ATTESTATION_LOCAL_PREFIX,
-                &args[4..], 
-                read_input_from_file
+                &args[4..],
+                read_input_from_file,
+                &classifier
             );
 
-            csv_file_name = format!("../memory-analyzer/csv-files/binaries/{}/cpu/resnet-memory-{}.csv", &args[3], &args[3]);
+            csv_file_name = format!("{}/resnet-memory-{}.csv", results_folder, &args[3]);
             CsvFile::instance().clear();
             CsvFile::instance().set_csv_file_name(csv_file_name);
             CsvFile::instance().create_csv_file();
@@ -432,11 +518,12 @@ fn main() {
             compare_overhead(
                 &args[3],
                 INSTRUMENT_ATTESTATION_MEMORY_PREFIX,
-                &args[4..], 
-                read_input_from_file
+                &args[4..],
+                read_input_from_file,
+                &classifier
             );
 
-            csv_file_name = format!("../memory-analyzer/csv-files/binaries/{}/cpu/resnet-import-{}.csv", &args[3], &args[3]);
+            csv_file_name = format!("{}/resnet-import-{}.csv", results_folder, &args[3]);
             CsvFile::instance().clear();
             CsvFile::instance().set_csv_file_name(csv_file_name);
             CsvFile::instance().create_csv_file();
@@ -444,21 +531,24 @@ fn main() {
             compare_overhead(
                 &args[3],
                 INSTRUMENT_ATTESTATION_IMPORT_PREFIX,
-                &args[4..], 
-                read_input_from_file
+                &args[4..],
+                read_input_from_file,
+                &classifier
             );
         }
 
         "validate" => {
-            let csv_file_name = format!("fuzzer-output/local-{}.csv", &args[3]);
+            let (mode, classifier) = create_classifier(&attestation_options);
+            let csv_file_name = format!("fuzzer-output/{}/local-{}.csv", mode, &args[3]);
             CsvFile::instance().set_csv_file_name(csv_file_name);
             CsvFile::instance().create_csv_file();
 
             validate_ml_model(
                 &args[3].as_str(),
                 INSTRUMENT_ATTESTATION_LOCAL_PREFIX,
-                format!("{}/{}", VALIDATION_FOLDER, &args[3].as_str()).as_str(), 
-                read_input_from_file
+                format!("{}/{}", VALIDATION_FOLDER, &args[3].as_str()).as_str(),
+                read_input_from_file,
+                &classifier
             );
         },
 
